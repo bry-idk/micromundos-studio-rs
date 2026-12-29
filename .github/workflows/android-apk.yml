@@ -53,24 +53,27 @@ jobs:
         with:
           tool: cargo-apk
 
-      - name: Build release APK (unsigned)
-        run: cargo apk build --release --target aarch64-linux-android
-
-      - name: Ensure debug keystore and sign APK for direct install
+      - name: Generate signing keystore for release APK
         run: |
-          APK_IN=$(find target/release/apk -name "*.apk" | head -n 1)
-          echo "Found APK: $APK_IN"
-          ls -lh "$APK_IN"
           keytool -genkeypair -v -keystore /tmp/mm-debug.keystore \
             -storepass android -alias androiddebugkey -keypass android \
             -keyalg RSA -keysize 2048 -validity 10000 \
             -dname "CN=Micromundos,O=bry-idk,C=CO"
-          "$ANDROID_HOME/build-tools/35.0.0/zipalign" -f 4 "$APK_IN" /tmp/aligned.apk
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" sign \
-            --ks /tmp/mm-debug.keystore --ks-pass pass:android \
-            --key-pass pass:android --ks-key-alias androiddebugkey \
-            --out micromundos-studio-v3-arm64.apk /tmp/aligned.apk
-          ls -lh micromundos-studio-v3-arm64.apk
+          echo "CARGO_APK_RELEASE_KEYSTORE=/tmp/mm-debug.keystore" >> "$GITHUB_ENV"
+          echo "CARGO_APK_RELEASE_KEYSTORE_PASSWORD=android" >> "$GITHUB_ENV"
+
+      - name: Build and sign release APK
+        run: |
+          unset ANDROID_SDK_ROOT
+          cargo apk build --release --target aarch64-linux-android --lib
+
+      - name: Prepare APK artifact
+        run: |
+          APK_IN=$(find target -maxdepth 4 -name "*.apk" | head -n 1)
+          echo "Found APK: $APK_IN"
+          ls -lh "$APK_IN"
+          cp "$APK_IN" micromundos-studio-v3-arm64.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs micromundos-studio-v3-arm64.apk
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
