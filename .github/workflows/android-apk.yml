@@ -1,0 +1,80 @@
+name: Build Android APK (Rust + wgpu)
+
+on:
+  push:
+    branches: ["main"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  test-desktop:
+    name: Validate WGSL, Fonts & Rust Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Install Linux graphics dev headers
+        run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libwayland-dev libgtk-3-dev libasound2-dev
+      - name: Run unit tests (WGSL naga validation + font rasterizer)
+        run: cargo test --lib
+
+  build-apk:
+    name: Compile Native Android APK
+    needs: test-desktop
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: android-aarch64
+
+      - name: Install Android NDK r27c & Build-Tools 35
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018"
+          echo "ANDROID_NDK_ROOT=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+
+      - name: Install cargo-apk
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-apk
+
+      - name: Build release APK (unsigned)
+        run: cargo apk build --release --target aarch64-linux-android
+
+      - name: Ensure debug keystore and sign APK for direct install
+        run: |
+          APK_IN=$(find target/release/apk -name "*.apk" | head -n 1)
+          echo "Found APK: $APK_IN"
+          ls -lh "$APK_IN"
+          keytool -genkeypair -v -keystore /tmp/mm-debug.keystore \
+            -storepass android -alias androiddebugkey -keypass android \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -dname "CN=Micromundos,O=bry-idk,C=CO"
+          "$ANDROID_HOME/build-tools/35.0.0/zipalign" -f 4 "$APK_IN" /tmp/aligned.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" sign \
+            --ks /tmp/mm-debug.keystore --ks-pass pass:android \
+            --key-pass pass:android --ks-key-alias androiddebugkey \
+            --out micromundos-studio-v3-arm64.apk /tmp/aligned.apk
+          ls -lh micromundos-studio-v3-arm64.apk
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: micromundos-studio-v3-apk
+          path: micromundos-studio-v3-arm64.apk
+          retention-days: 30

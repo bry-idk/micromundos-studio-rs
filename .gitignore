@@ -1,0 +1,8 @@
+/target
+/Cargo.lock
+/exports
+*.apk
+*.aab
+*.keystore
+*.jks
+.DS_Store
